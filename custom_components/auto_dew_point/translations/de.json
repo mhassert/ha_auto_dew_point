@@ -1,8 +1,5 @@
 {
     "config": {
-        "abort": {
-            "already_configured": "Auto Taupunkt bereits konfiguriert."
-        },
         "step": {
             "user": {
                 "description": "Erzeugt automatisch einen Taupunktsensor für Geräte mit genau einem Temperatur- und Luftfeuchtigkeitssensor."
