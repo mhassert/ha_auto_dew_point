@@ -109,12 +109,21 @@ class RuntimeData:
         self, hass: HomeAssistant, dewpoint: AutoDewPointSensor
     ) -> None:
         """Remove a dew point sensor from the registry and active_sensors."""
-        if dewpoint.unique_id:
-            del self.active_sensors[dewpoint.unique_id]
-        self.entity2device_or_sensor.pop(dewpoint.temperature_entity, None)
-        self.entity2device_or_sensor.pop(dewpoint.humidity_entity, None)
+        self.forget_active_sensor(dewpoint)
         entity_reg = er.async_get(hass)
         entity_reg.async_remove(dewpoint.entity_id)
+
+    def forget_active_sensor(self, dewpoint: AutoDewPointSensor) -> None:
+        """Remove a dew point sensor from the in-memory runtime data."""
+        if dewpoint.unique_id:
+            self.active_sensors.pop(dewpoint.unique_id, None)
+        for source_entity_id in (
+            dewpoint.temperature_entity,
+            dewpoint.humidity_entity,
+        ):
+            mapping = self.entity2device_or_sensor.get(source_entity_id)
+            if mapping is not None and mapping[1] is dewpoint:
+                self.entity2device_or_sensor.pop(source_entity_id)
 
     def add_blocking_entities(
         self, entities: list[er.RegistryEntry], device_id: str
@@ -221,6 +230,18 @@ async def async_setup_entry(
             # Unrelated entities and dew point sensors are implicitly ignored because
             # they are never in runtime_data.
             runtime_data.remove_entity(hass, entity_id, devices_to_scan)
+            # A user can also remove the generated dew point entity itself. Its
+            # registry event arrives after the entry has been deleted, so find it
+            # from our runtime data and clear its in-memory references only.
+            if dewpoint := next(
+                (
+                    sensor
+                    for sensor in runtime_data.active_sensors.values()
+                    if sensor.entity_id == entity_id
+                ),
+                None,
+            ):
+                runtime_data.forget_active_sensor(dewpoint)
         else:
             # For create and update, we can get the entity from the registry.
             if not (entity_entry := entity_reg.async_get(entity_id)):
