@@ -143,7 +143,7 @@ async def test_celsius_dew_point_updates(
 ) -> None:
     """Test Celsius calculation and source state updates."""
     mock_config_entry.add_to_hass(hass)
-    _, temperature_entity, humidity_entity = create_source_device(
+    device_id, temperature_entity, humidity_entity = create_source_device(
         hass, mock_config_entry
     )
     hass.states.async_set(
@@ -167,6 +167,8 @@ async def test_celsius_dew_point_updates(
     await hass.async_block_till_done()
 
     dew_point = get_dew_point_entity(entity_registry)
+    assert dew_point.unique_id == f"{device_id}_dew_point"
+    assert dew_point.entity_id == "sensor.test_device_dewpoint"
     state = hass.states.get(dew_point.entity_id)
     assert state is not None
     assert state.state == "9.26"
