@@ -399,7 +399,7 @@ def create_dew_point_sensor(
     """Create one dew point entity only when a device has exactly one of each source."""
     entity_reg = er.async_get(hass)
 
-    unique_id = f"{temperature_entity.unique_id}_{humidity_entity.unique_id}_dew_point"
+    unique_id = f"{device.id}_dew_point"
     if unique_id in runtime_data.active_sensors:
         _LOGGER.info(
             "Dew point sensor uid is active: %s, skipping device %s",
