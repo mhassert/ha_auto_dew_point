@@ -740,6 +740,134 @@ async def test_registry_update_makes_used_source_invalid(  # noqa: PLR0913, PLR0
     assert not runtime_data.active_sensors
 
 
+async def test_registry_update_completes_source_pair(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Create a dew point sensor when an unsuitable source becomes suitable."""
+    mock_config_entry.add_to_hass(hass)
+    device_id = create_device(hass, mock_config_entry, "invalid-source-becomes-valid")
+    temperature_entity = create_source_entity(
+        hass,
+        mock_config_entry,
+        unique_id="invalid-temperature-becomes-valid",
+        device_id=device_id,
+        device_class=SensorDeviceClass.PRESSURE,
+        unit="hPa",
+        value="1013",
+    )
+    humidity_entity = create_source_entity(
+        hass,
+        mock_config_entry,
+        unique_id="invalid-source-becomes-valid-humidity",
+        device_id=device_id,
+        device_class=SensorDeviceClass.HUMIDITY,
+        unit=PERCENTAGE,
+        value="50",
+    )
+    await setup_integration(hass, mock_config_entry)
+    assert not get_dew_point_entities(entity_registry)
+    assert not mock_config_entry.runtime_data.active_sensors
+
+    hass.states.async_set(
+        temperature_entity,
+        "20",
+        {
+            "device_class": SensorDeviceClass.TEMPERATURE,
+            "unit_of_measurement": UnitOfTemperature.CELSIUS,
+        },
+    )
+    entity_registry.async_update_entity(
+        temperature_entity,
+        original_device_class=SensorDeviceClass.TEMPERATURE,
+        unit_of_measurement=UnitOfTemperature.CELSIUS,
+    )
+    await hass.async_block_till_done()
+
+    dewpoint = get_dew_point_entity(entity_registry)
+    state = hass.states.get(dewpoint.entity_id)
+    assert state is not None
+    assert state.state == "9.26"
+    assert state.attributes["temperature_entity"] == temperature_entity
+    assert state.attributes["humidity_entity"] == humidity_entity
+    assert len(mock_config_entry.runtime_data.active_sensors) == 1
+
+
+async def test_registry_update_makes_invalid_source_valid_and_makes_pair_ambiguous(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Remove an active dew point sensor when a second source becomes suitable and makes it ambiguous."""  # noqa: E501
+    mock_config_entry.add_to_hass(hass)
+    device_id, temperature_entity, humidity_entity = create_source_device(
+        hass, mock_config_entry
+    )
+    second_temperature_entity = create_source_entity(
+        hass,
+        mock_config_entry,
+        unique_id="invalid-temperature-becomes-valid",
+        device_id=device_id,
+        device_class=SensorDeviceClass.PRESSURE,
+        unit="hPa",
+        value="1013",
+    )
+
+    hass.states.async_set(
+        temperature_entity,
+        "20",
+        {
+            "device_class": SensorDeviceClass.TEMPERATURE,
+            "unit_of_measurement": UnitOfTemperature.CELSIUS,
+        },
+    )
+    hass.states.async_set(
+        humidity_entity,
+        "50",
+        {
+            "device_class": SensorDeviceClass.HUMIDITY,
+            "unit_of_measurement": PERCENTAGE,
+        },
+    )
+    await setup_integration(hass, mock_config_entry)
+
+    dewpoint = get_dew_point_entity(entity_registry)
+    state = hass.states.get(dewpoint.entity_id)
+    assert state is not None
+    assert state.state == "9.26"
+    assert state.attributes["temperature_entity"] == temperature_entity
+    assert state.attributes["humidity_entity"] == humidity_entity
+    assert len(mock_config_entry.runtime_data.active_sensors) == 1
+
+    hass.states.async_set(
+        second_temperature_entity,
+        "33",
+        {
+            "device_class": SensorDeviceClass.TEMPERATURE,
+            "unit_of_measurement": UnitOfTemperature.CELSIUS,
+        },
+    )
+    entity_registry.async_update_entity(
+        second_temperature_entity,
+        original_device_class=SensorDeviceClass.TEMPERATURE,
+        unit_of_measurement=UnitOfTemperature.CELSIUS,
+    )
+    await hass.async_block_till_done()
+    assert not get_dew_point_entities(entity_registry)
+    assert not mock_config_entry.runtime_data.active_sensors
+    assert (
+        mock_config_entry.runtime_data.entity2device_or_sensor[temperature_entity][0]
+        == device_id
+    )
+    assert (
+        mock_config_entry.runtime_data.entity2device_or_sensor[
+            second_temperature_entity
+        ][0]
+        == device_id
+    )
+
+
 async def test_registry_update_keeps_sensor_for_celsius_to_fahrenheit(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
