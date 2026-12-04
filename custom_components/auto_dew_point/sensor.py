@@ -152,10 +152,12 @@ class RuntimeData:
         blocked_device_id, active_dewpoint = self.entity2device_or_sensor.pop(
             entity_id, (None, None)
         )
-        # If there was an active dew point sensor, remove it.
+        # Only one of both can be present.
+        # Otherwise the entity was not tracked.
         if active_dewpoint:
+            # If there was an active dew point sensor, remove it.
             self.remove_active_sensor(hass, active_dewpoint)
-        if blocked_device_id:
+        elif blocked_device_id:
             devices_to_scan.add(blocked_device_id)
 
     def add_entity(
@@ -185,6 +187,9 @@ class RuntimeData:
             self.remove_active_sensor(hass, dewpoint)
 
         # Scan the device again, now that it has a new source entity.
+        # Call devices_to_scan also when an active sensor was removed above.
+        # The device is now blocked and all blocking sources,
+        # not only the new entity have to be tracked.
         if entity_entry.device_id:
             devices_to_scan.add(entity_entry.device_id)
 
