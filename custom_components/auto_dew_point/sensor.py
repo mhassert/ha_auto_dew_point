@@ -102,8 +102,8 @@ class RuntimeData:
         )
         if dewpoint.unique_id:
             self.active_sensors[dewpoint.unique_id] = dewpoint
-        self.entity2device_or_sensor[dewpoint.temperature_entity] = (None, dewpoint)
-        self.entity2device_or_sensor[dewpoint.humidity_entity] = (None, dewpoint)
+        self.entity2device_or_sensor[dewpoint.temperature_entity_id] = (None, dewpoint)
+        self.entity2device_or_sensor[dewpoint.humidity_entity_id] = (None, dewpoint)
 
     def remove_active_sensor(
         self, hass: HomeAssistant, dewpoint: AutoDewPointSensor
@@ -118,19 +118,17 @@ class RuntimeData:
         if dewpoint.unique_id:
             self.active_sensors.pop(dewpoint.unique_id, None)
         for source_entity_id in (
-            dewpoint.temperature_entity,
-            dewpoint.humidity_entity,
+            dewpoint.temperature_entity_id,
+            dewpoint.humidity_entity_id,
         ):
             mapping = self.entity2device_or_sensor.get(source_entity_id)
             if mapping is not None and mapping[1] is dewpoint:
                 self.entity2device_or_sensor.pop(source_entity_id)
 
-    def add_blocking_entities(
-        self, entities: list[er.RegistryEntry], device_id: str
-    ) -> None:
+    def add_blocking_entities(self, entity_ids: list[str], device_id: str) -> None:
         """Register entities as blockers for the device."""
-        for e in entities:
-            self.entity2device_or_sensor[e.entity_id] = (device_id, None)
+        for entity_id in entity_ids:
+            self.entity2device_or_sensor[entity_id] = (device_id, None)
 
     def remove_entity(
         self, hass: HomeAssistant, entity_id: str, devices_to_scan: set[str]
@@ -326,8 +324,8 @@ def scan_device(
 
     _LOGGER.info("Scanning device %s", device.name)
 
-    temperature_entities: list[er.RegistryEntry] = []
-    humidity_entities: list[er.RegistryEntry] = []
+    temperature_entity_ids: list[str] = []
+    humidity_entity_ids: list[str] = []
     # Iterate only active entities of this device, ignoring disabled ones.
     # By disabling a temperature or humidity sensor, the user can hide a
     # ambiguous source sensor for this device.
@@ -341,8 +339,6 @@ def scan_device(
             entity.platform,
             entity.domain,
         )
-        if entity.domain != Platform.SENSOR:
-            continue
         if entity.platform == DOMAIN:
             # The dew point sensor itself is a temperature sensor.
             # Ignore it as a temperature source, if it already exists in the registry.
@@ -352,46 +348,41 @@ def scan_device(
             continue
 
         if is_temperature_sensor(hass, entity):
-            temperature_entities.append(entity)
+            temperature_entity_ids.append(entity.entity_id)
         elif is_humidity_sensor(hass, entity):
-            humidity_entities.append(entity)
+            humidity_entity_ids.append(entity.entity_id)
 
-    if len(temperature_entities) > 1:
+    if len(temperature_entity_ids) > 1:
         # Temperature sensors are ambiguous.
         _LOGGER.info(
             "Multiple temperature sensors found: %s, skipping device %s",
-            temperature_entities,
+            temperature_entity_ids,
             device.name,
         )
         # Remember those entities, as any modifications could resolve the ambiguity.
-        runtime_data.add_blocking_entities(temperature_entities, device.id)
+        runtime_data.add_blocking_entities(temperature_entity_ids, device.id)
         # This device is blocked by the temperature ambiguity.
         # Until it is resolved, the humidity sensors are irrelevant.
         return
 
-    if len(humidity_entities) > 1:
+    if len(humidity_entity_ids) > 1:
         # Humidity sensors are ambiguous.
         _LOGGER.info(
             "Multiple humidity sensors found: %s, skipping device %s",
-            humidity_entities,
+            humidity_entity_ids,
             device.name,
         )
         # Remember those entities, as any modifications could resolve the ambiguity.
-        runtime_data.add_blocking_entities(humidity_entities, device.id)
+        runtime_data.add_blocking_entities(humidity_entity_ids, device.id)
         return
 
     # If exactly one of each kind was found, create the derived sensor.
-    if (
-        len(temperature_entities) == 1
-        and temperature_entities[0].unique_id
-        and len(humidity_entities) == 1
-        and humidity_entities[0].unique_id
-    ):
+    if len(temperature_entity_ids) == 1 and len(humidity_entity_ids) == 1:
         create_dew_point_sensor(
             hass,
             device,
-            temperature_entities[0],
-            humidity_entities[0],
+            temperature_entity_ids[0],
+            humidity_entity_ids[0],
             runtime_data,
         )
 
@@ -399,8 +390,8 @@ def scan_device(
 def create_dew_point_sensor(
     hass: HomeAssistant,
     device: dr.AnyDeviceEntry,
-    temperature_entity: er.RegistryEntry,
-    humidity_entity: er.RegistryEntry,
+    temperature_entity_id: str,
+    humidity_entity_id: str,
     runtime_data: RuntimeData,
 ) -> None:
     """Create one dew point entity only when a device has exactly one of each source."""
@@ -430,8 +421,8 @@ def create_dew_point_sensor(
     new_sensor = AutoDewPointSensor(
         device.id,
         unique_id,
-        temperature_entity.entity_id,
-        humidity_entity.entity_id,
+        temperature_entity_id,
+        humidity_entity_id,
     )
     runtime_data.add_active_sensor(new_sensor)
 
@@ -451,22 +442,22 @@ class AutoDewPointSensor(SensorEntity):
         self,
         device_id: str,
         unique_id: str,
-        temperature_entity: str,
-        humidity_entity: str,
+        temperature_entity_id: str,
+        humidity_entity_id: str,
     ) -> None:
         """Initialize the calculated dew point sensor."""
         # Home Assistant attributes
         self._attr_unique_id = unique_id
         self._attr_extra_state_attributes = {
-            "temperature_entity": temperature_entity,
-            "humidity_entity": humidity_entity,
+            "temperature_entity": temperature_entity_id,
+            "humidity_entity": humidity_entity_id,
             "calculation": "Magnus formula",
         }
         self._attr_native_value: float | None = None
 
         # Custom attributes
-        self.temperature_entity = temperature_entity
-        self.humidity_entity = humidity_entity
+        self.temperature_entity_id = temperature_entity_id
+        self.humidity_entity_id = humidity_entity_id
         self.target_device_id = device_id
         self._unsub_temperature: CALLBACK_TYPE | None = None
         self._unsub_humidity: CALLBACK_TYPE | None = None
@@ -484,10 +475,10 @@ class AutoDewPointSensor(SensorEntity):
             )
 
         self._unsub_temperature = async_track_state_change_event(
-            self.hass, [self.temperature_entity], self._async_source_changed
+            self.hass, [self.temperature_entity_id], self._async_source_changed
         )
         self._unsub_humidity = async_track_state_change_event(
-            self.hass, [self.humidity_entity], self._async_source_changed
+            self.hass, [self.humidity_entity_id], self._async_source_changed
         )
         self._update_value()
 
@@ -508,8 +499,8 @@ class AutoDewPointSensor(SensorEntity):
     @callback
     def _update_value(self) -> None:
         """Calculate dew point in Celsius using the Magnus approximation."""
-        temperature_state = self.hass.states.get(self.temperature_entity)
-        humidity_state = self.hass.states.get(self.humidity_entity)
+        temperature_state = self.hass.states.get(self.temperature_entity_id)
+        humidity_state = self.hass.states.get(self.humidity_entity_id)
         try:
             if temperature_state is None or humidity_state is None:
                 self._attr_native_value = None
