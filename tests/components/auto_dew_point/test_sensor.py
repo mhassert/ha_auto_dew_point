@@ -126,12 +126,7 @@ def get_dew_point_entities(
 
 def get_dew_point_entity(entity_registry: er.EntityRegistry) -> er.RegistryEntry:
     """Return the generated dew point registry entry."""
-    entries = [
-        entry
-        for entry in entity_registry.entities.values()
-        if entry.platform == DOMAIN
-        if entry.unique_id.endswith("_dew_point")
-    ]
+    entries = get_dew_point_entities(entity_registry)
     assert len(entries) == 1
     return entries[0]
 
@@ -553,7 +548,7 @@ async def test_registry_update_renames_used_source(
 ) -> None:
     """Rebuild the derived sensor and listeners when a source is renamed."""
     mock_config_entry.add_to_hass(hass)
-    _, temperature_entity, humidity_entity = create_source_device(
+    device_id, temperature_entity, humidity_entity = create_source_device(
         hass, mock_config_entry
     )
     hass.states.async_set(
@@ -574,6 +569,9 @@ async def test_registry_update_renames_used_source(
     )
     await setup_integration(hass, mock_config_entry)
     old_dewpoint = get_dew_point_entity(entity_registry)
+    assert old_dewpoint.unique_id == f"{device_id}_dew_point"
+    assert old_dewpoint.entity_id == "sensor.test_device_dewpoint"
+
     new_temperature_entity = f"{temperature_entity}_renamed"
 
     entity_registry.async_update_entity(
@@ -594,6 +592,7 @@ async def test_registry_update_renames_used_source(
 
     new_dewpoint = get_dew_point_entity(entity_registry)
     assert new_dewpoint.unique_id == old_dewpoint.unique_id
+    assert new_dewpoint.entity_id == old_dewpoint.entity_id
     state = hass.states.get(new_dewpoint.entity_id)
     assert state is not None
     assert state.attributes["temperature_entity"] == new_temperature_entity
@@ -638,6 +637,7 @@ async def test_registry_update_disables_used_source(
         },
     )
     await setup_integration(hass, mock_config_entry)
+    dewpoint = get_dew_point_entity(entity_registry)
 
     entity_registry.async_update_entity(
         temperature_entity,
@@ -647,6 +647,11 @@ async def test_registry_update_disables_used_source(
 
     runtime_data = mock_config_entry.runtime_data
     assert not get_dew_point_entities(entity_registry)
+    assert entity_registry.async_get(dewpoint.entity_id) is None
+    assert (
+        entity_registry.async_get_entity_id("sensor", DOMAIN, dewpoint.unique_id)
+        is None
+    )
     assert not runtime_data.active_sensors
     assert temperature_entity not in runtime_data.entity2device_or_sensor
     assert humidity_entity not in runtime_data.entity2device_or_sensor
@@ -895,6 +900,7 @@ async def test_registry_update_keeps_sensor_for_celsius_to_fahrenheit(
         },
     )
     await setup_integration(hass, mock_config_entry)
+    original_dewpoint = get_dew_point_entity(entity_registry)
     temperature_state = hass.states.get(temperature_entity)
     assert temperature_state is not None
     hass.states.async_set(
@@ -912,6 +918,8 @@ async def test_registry_update_keeps_sensor_for_celsius_to_fahrenheit(
     await hass.async_block_till_done()
 
     dewpoint = get_dew_point_entity(entity_registry)
+    assert dewpoint.unique_id == original_dewpoint.unique_id
+    assert dewpoint.entity_id == original_dewpoint.entity_id
     state = hass.states.get(dewpoint.entity_id)
     assert state is not None
     assert state.state == "9.26"
@@ -955,12 +963,19 @@ async def test_registry_update_moves_source_between_devices(
         value="50",
     )
     await setup_integration(hass, mock_config_entry)
+    original_dewpoint = get_dew_point_entity(entity_registry)
+    assert original_dewpoint.unique_id == f"{device_a}_dew_point"
+    assert original_dewpoint.entity_id == "sensor.move_device_a_dewpoint"
 
     entity_registry.async_update_entity(temperature_a, device_id=device_b)
     await hass.async_block_till_done()
 
     dewpoints = get_dew_point_entities(entity_registry)
     assert len(dewpoints) == 1
+    assert dewpoints[0].unique_id == f"{device_b}_dew_point"
+    assert dewpoints[0].entity_id == "sensor.move_device_b_dewpoint"
+    assert dewpoints[0].unique_id != original_dewpoint.unique_id
+    assert dewpoints[0].entity_id != original_dewpoint.entity_id
     state = hass.states.get(dewpoints[0].entity_id)
     assert state is not None
     assert state.attributes["temperature_entity"] == temperature_a
@@ -997,12 +1012,16 @@ async def test_registry_update_of_irrelevant_property_keeps_one_sensor(
         },
     )
     await setup_integration(hass, mock_config_entry)
+    original_dewpoint = get_dew_point_entity(entity_registry)
     old_sensor = next(iter(mock_config_entry.runtime_data.active_sensors.values()))
 
     entity_registry.async_update_entity(temperature_entity, name="Updated label")
     await hass.async_block_till_done()
 
     assert len(get_dew_point_entities(entity_registry)) == 1
+    dewpoint = get_dew_point_entity(entity_registry)
+    assert dewpoint.unique_id == original_dewpoint.unique_id
+    assert dewpoint.entity_id == original_dewpoint.entity_id
     assert len(mock_config_entry.runtime_data.active_sensors) == 1
     new_sensor = next(iter(mock_config_entry.runtime_data.active_sensors.values()))
     assert new_sensor.temperature_entity == temperature_entity
@@ -1044,6 +1063,10 @@ async def test_registry_remove_used_source_removes_sensor_and_runtime_state(
 
     runtime_data = mock_config_entry.runtime_data
     assert entity_registry.async_get(dewpoint.entity_id) is None
+    assert (
+        entity_registry.async_get_entity_id("sensor", DOMAIN, dewpoint.unique_id)
+        is None
+    )
     assert not runtime_data.active_sensors
     assert temperature_entity not in runtime_data.entity2device_or_sensor
     assert humidity_entity not in runtime_data.entity2device_or_sensor
@@ -1094,6 +1117,8 @@ async def test_registry_remove_blocking_source_rescans_device(
     dewpoints = get_dew_point_entities(entity_registry)
     assert len(dewpoints) == expected_dewpoints
     if expected_dewpoints:
+        assert dewpoints[0].unique_id == f"{device_id}_dew_point"
+        assert entity_registry.async_get(dewpoints[0].entity_id) == dewpoints[0]
         state = hass.states.get(dewpoints[0].entity_id)
         assert state is not None
         assert state.attributes["temperature_entity"] == temperature_entities[1]
@@ -1184,6 +1209,9 @@ async def test_registry_remove_untracked_entity_does_not_change_other_sensor(
     await hass.async_block_till_done()
 
     assert get_dew_point_entities(entity_registry) == [original_dewpoint]
+    remaining_dewpoint = get_dew_point_entity(entity_registry)
+    assert remaining_dewpoint.unique_id == original_dewpoint.unique_id
+    assert remaining_dewpoint.entity_id == original_dewpoint.entity_id
     assert len(mock_config_entry.runtime_data.active_sensors) == 1
 
 
@@ -1222,6 +1250,9 @@ async def test_registry_change_on_one_device_does_not_affect_another(
         for sensor in mock_config_entry.runtime_data.active_sensors.values()
         if sensor.target_device_id == device_b
     )
+    device_b_dewpoint = entity_registry.async_get_entity_id(
+        "sensor", DOMAIN, device_b_sensor.unique_id
+    )
 
     create_source_entity(
         hass,
@@ -1237,6 +1268,7 @@ async def test_registry_change_on_one_device_does_not_affect_another(
     dewpoints = get_dew_point_entities(entity_registry)
     assert len(dewpoints) == 1
     assert dewpoints[0].unique_id == device_b_sensor.unique_id
+    assert dewpoints[0].entity_id == device_b_dewpoint
     assert list(mock_config_entry.runtime_data.active_sensors.values()) == [
         device_b_sensor
     ]
