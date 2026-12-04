@@ -40,8 +40,8 @@ def get_domain_devclass_and_unit(
     hass: HomeAssistant, entry: er.RegistryEntry
 ) -> tuple[str, str | None, str | None]:
     """Get domain, device_class and unit_of_measurement for an entity."""
-    # device class is searched in State, then in entity.device_class,
-    # then entity.original_device_class.
+    # The device class is read from the state, then from entity.device_class,
+    # and finally from entity.original_device_class.
     # See homeassistant.helpers.entity.get_device_class()
     # and homeassistant.helpers.get_unit_of_measurement()
     if state := hass.states.get(entry.entity_id):
@@ -251,7 +251,7 @@ async def async_setup_entry(
                 return
 
             if action == "create":
-                # The device got a new suitable source entity.
+                # The device gained a new suitable source entity.
                 # This could either allow for a dew point sensor to become available or
                 # make the sources ambiguous and therefore invalidate an existing dew
                 # point sensor.
@@ -281,12 +281,19 @@ async def async_setup_entry(
                 # Step 2: re-add the entity with its current attributes.
                 runtime_data.add_entity(hass, entity_entry, devices_to_scan)
 
-        # Scan all requested devices.
         if devices_to_scan:
-            device_reg = dr.async_get(hass)
-            for device_id in devices_to_scan:
-                if device := device_reg.async_get(device_id):
-                    scan_device(device, hass, runtime_data)
+            # Schedule a scan of all requested devices.
+            async def _scan_later() -> None:
+                device_reg = dr.async_get(hass)
+                for device_id in devices_to_scan:
+                    if device := device_reg.async_get(device_id):
+                        scan_device(device, hass, runtime_data)
+
+            # Execute asynchronously so that previous sensors are fully removed
+            # and entity_ids are free again before new ones are created.
+            # eager_start=False is important, as otherwise the task is
+            # executed immediately.
+            entry.async_create_task(hass, _scan_later(), eager_start=False)
 
     entry.async_on_unload(
         hass.bus.async_listen(
