@@ -3,7 +3,7 @@
 import logging
 import math
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, override
+from typing import TYPE_CHECKING, Any, override
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -193,6 +193,61 @@ class RuntimeData:
         if entity_entry.device_id:
             devices_to_scan.add(entity_entry.device_id)
 
+    def update_entity(
+        self,
+        hass: HomeAssistant,
+        entity: er.RegistryEntry,
+        old_entity_id: str,
+        changes: dict[str, Any],
+        devices_to_scan: set[str],
+    ) -> None:
+        """
+        Handle update of an existing entity.
+
+        Updates come down to the following cases in that order:
+        - an entity becoming invalid has the same effect as a "remove".
+        - a move between devices is like "remove"+"create"
+        - an entity becoming valid is like "create".
+        - otherwise the entity was and is valid and keeps its tracking state:
+          - if it was blocking a device, it still does.
+          - if it is part of an active sensor, it stays.
+          - in both cases we have to check for entity_id renames and
+            process them.
+        """
+        entity_id = entity.entity_id
+
+        if not is_valid_source(hass, entity):
+            # Entity not valid after the update (or never was).
+            # Handle like "remove".
+            # In case of an entity_id rename, use old_entity_id here.
+            self.remove_entity(hass, old_entity_id, devices_to_scan)
+            return
+
+        if changes.get("device_id"):
+            # Special case: Moved between devices. Handle it like remove+create,
+            # because this changes the unique_id of the derived sensor.
+            # In case of an entity_id rename, use old_entity_id here.
+            self.remove_entity(hass, old_entity_id, devices_to_scan)
+            self.add_entity(hass, entity, devices_to_scan)
+            return
+
+        # Find an active sensor using this entity as source or a
+        # blocked device.
+        # In case of an entity_id rename, use old_entity_id here.
+        if tracked_state := self.entity2device_or_sensor.pop(old_entity_id, None):
+            # Put tracking state back into the dict using the current entity_id.
+            # If there was a rename, this handles it for the runtime_data.
+            self.entity2device_or_sensor[entity_id] = tracked_state
+
+            if (active_dewpoint := tracked_state[1]) and entity_id != old_entity_id:
+                # If there is an active sensor and entity_id was renamed,
+                # notify it of the rename.
+                active_dewpoint.rename_source(old_entity_id, entity_id)
+        else:
+            # The entity was not tracked and was therefore invalid before the update.
+            # Handle it like "create".
+            self.add_entity(hass, entity, devices_to_scan)
+
 
 type DewPointConfigEntry = ConfigEntry[RuntimeData]
 
@@ -266,28 +321,15 @@ async def async_setup_entry(
                 runtime_data.add_entity(hass, entity_entry, devices_to_scan)
 
             elif action == "update":
-                # Code simplicity over performance: we could check if the update
-                # actually changed relevant attributes and adjust an existing
-                # active sensor in various ways.
-                # But for simplicity we treat update like a remove followed by a create.
-                # Special care has to be taken for entity_id renames and reassigned
-                # devices:
-                # - entity_id renames are handled by using the old_entity_id to find an
-                #   active sensor.
-                # - device reassignment is handled by scanning both the old and the new
-                #   device if they differ.
-
-                # Step 1: simulate entity removal, same as "remove" case above
-                # In case of an entity_id rename, use the old value here.
-                old_entity_id = (
-                    x
-                    if (x := event.data.get("old_entity_id")) is not None
-                    else entity_id
+                # The entity_id before the update; it differs if the entity was renamed.
+                old_entity_id = event.data.get("old_entity_id") or entity_id
+                runtime_data.update_entity(
+                    hass,
+                    entity_entry,
+                    old_entity_id,
+                    event.data.get("changes") or {},
+                    devices_to_scan,
                 )
-                runtime_data.remove_entity(hass, old_entity_id, devices_to_scan)
-
-                # Step 2: re-add the entity with its current attributes.
-                runtime_data.add_entity(hass, entity_entry, devices_to_scan)
 
         if devices_to_scan:
             # Schedule a scan of all requested devices.
@@ -501,6 +543,25 @@ class AutoDewPointSensor(SensorEntity):
         if self._unsub_humidity:
             self._unsub_humidity()
         await super().async_will_remove_from_hass()
+
+    def rename_source(self, old_entity_id: str, new_entity_id: str) -> None:
+        """Apply renamed entity_id to sources."""
+        if old_entity_id == self.temperature_entity_id:
+            if self._unsub_temperature:
+                self._unsub_temperature()
+            self.temperature_entity_id = new_entity_id
+            self._attr_extra_state_attributes["temperature_entity"] = new_entity_id
+            self._unsub_temperature = async_track_state_change_event(
+                self.hass, [self.temperature_entity_id], self._async_source_changed
+            )
+        elif old_entity_id == self.humidity_entity_id:
+            if self._unsub_humidity:
+                self._unsub_humidity()
+            self.humidity_entity_id = new_entity_id
+            self._attr_extra_state_attributes["humidity_entity"] = new_entity_id
+            self._unsub_humidity = async_track_state_change_event(
+                self.hass, [self.humidity_entity_id], self._async_source_changed
+            )
 
     @callback
     def _async_source_changed(self, _event: Event[EventStateChangedData]) -> None:
