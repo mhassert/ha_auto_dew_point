@@ -78,6 +78,16 @@ def is_humidity_sensor(hass: HomeAssistant, entity: er.RegistryEntry) -> bool:
     )
 
 
+def is_valid_source(hass: HomeAssistant, entity: er.RegistryEntry) -> bool:
+    """Check if the entity is a valid source entity."""
+    # Ignore disabled entities and those without a device.
+    return (
+        not entity.disabled
+        and entity.device_id is not None
+        and (is_temperature_sensor(hass, entity) or is_humidity_sensor(hass, entity))
+    )
+
+
 @dataclass
 class RuntimeData:
     """Runtime state."""
@@ -159,14 +169,8 @@ class RuntimeData:
 
         IDs of devices that should be scanned later are added to devices_to_scan.
         """
-        if (
-            not (
-                is_temperature_sensor(hass, entity_entry)
-                or is_humidity_sensor(hass, entity_entry)
-            )
-            or entity_entry.disabled
-            or not entity_entry.device_id
-        ):
+        # Use the same conditions as in scan_device()!
+        if not is_valid_source(hass, entity_entry):
             return
 
         # Find an existing dew point sensor for that device for removal.
@@ -181,7 +185,8 @@ class RuntimeData:
             self.remove_active_sensor(hass, dewpoint)
 
         # Scan the device again, now that it has a new source entity.
-        devices_to_scan.add(entity_entry.device_id)
+        if entity_entry.device_id:
+            devices_to_scan.add(entity_entry.device_id)
 
 
 type DewPointConfigEntry = ConfigEntry[RuntimeData]
@@ -347,6 +352,7 @@ def scan_device(
             _LOGGER.info("Existing dew point sensor %s skipped", entity.entity_id)
             continue
 
+        # Use the same conditions as in add_entity()!
         if is_temperature_sensor(hass, entity):
             temperature_entity_ids.append(entity.entity_id)
         elif is_humidity_sensor(hass, entity):
