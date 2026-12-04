@@ -1024,8 +1024,8 @@ async def test_registry_update_of_irrelevant_property_keeps_one_sensor(
     assert dewpoint.entity_id == original_dewpoint.entity_id
     assert len(mock_config_entry.runtime_data.active_sensors) == 1
     new_sensor = next(iter(mock_config_entry.runtime_data.active_sensors.values()))
-    assert new_sensor.temperature_entity == temperature_entity
-    assert new_sensor.humidity_entity == humidity_entity
+    assert new_sensor.temperature_entity_id == temperature_entity
+    assert new_sensor.humidity_entity_id == humidity_entity
     assert new_sensor is not old_sensor
 
 
