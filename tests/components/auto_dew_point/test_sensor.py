@@ -591,6 +591,7 @@ async def test_registry_update_renames_used_source(
     await hass.async_block_till_done()
 
     new_dewpoint = get_dew_point_entity(entity_registry)
+    assert new_dewpoint is old_dewpoint
     assert new_dewpoint.unique_id == old_dewpoint.unique_id
     assert new_dewpoint.entity_id == old_dewpoint.entity_id
     state = hass.states.get(new_dewpoint.entity_id)
@@ -918,8 +919,7 @@ async def test_registry_update_keeps_sensor_for_celsius_to_fahrenheit(
     await hass.async_block_till_done()
 
     dewpoint = get_dew_point_entity(entity_registry)
-    assert dewpoint.unique_id == original_dewpoint.unique_id
-    assert dewpoint.entity_id == original_dewpoint.entity_id
+    assert dewpoint is original_dewpoint
     state = hass.states.get(dewpoint.entity_id)
     assert state is not None
     assert state.state == "9.26"
@@ -985,7 +985,7 @@ async def test_registry_update_moves_source_between_devices(
     assert active_sensor.target_device_id == device_b
 
 
-async def test_registry_update_of_irrelevant_property_keeps_one_sensor(
+async def test_registry_update_of_irrelevant_property_keeps_same_sensor(
     hass: HomeAssistant,
     mock_config_entry: MockConfigEntry,
     entity_registry: er.EntityRegistry,
@@ -1026,7 +1026,7 @@ async def test_registry_update_of_irrelevant_property_keeps_one_sensor(
     new_sensor = next(iter(mock_config_entry.runtime_data.active_sensors.values()))
     assert new_sensor.temperature_entity_id == temperature_entity
     assert new_sensor.humidity_entity_id == humidity_entity
-    assert new_sensor is not old_sensor
+    assert new_sensor is old_sensor
 
 
 async def test_registry_remove_used_source_removes_sensor_and_runtime_state(
