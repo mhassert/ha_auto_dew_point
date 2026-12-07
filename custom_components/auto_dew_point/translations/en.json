@@ -1,0 +1,16 @@
+{
+    "config": {
+        "step": {
+            "user": {
+                "description": "Auto creates a dew point sensor for devices with exactly one temperature and one humidity sensor."
+            }
+        }
+    },
+    "entity": {
+        "sensor": {
+            "dew_point": {
+                "name": "Dew Point"
+            }
+        }
+    }
+}
