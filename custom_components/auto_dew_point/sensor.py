@@ -385,7 +385,7 @@ def scan_device(
         entity_reg, device.id, include_disabled_entities=False
     )
     for entity in entities_of_device:
-        _LOGGER.info(
+        _LOGGER.debug(
             "Scanning entity %s (integration=%s, kind=%s)",
             entity.entity_id,
             entity.platform,
